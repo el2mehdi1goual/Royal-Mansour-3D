@@ -1,0 +1,192 @@
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useThree } from '@react-three/fiber'
+import { CameraControls, Environment, PerformanceMonitor, AdaptiveDpr, useProgress } from '@react-three/drei'
+import { EffectComposer, Bloom, N8AO, SMAA, ToneMapping, Vignette } from '@react-three/postprocessing'
+import { ToneMappingMode } from 'postprocessing'
+import * as THREE from 'three'
+import Tower from './Tower'
+import City from './City'
+import FloorInset from './FloorInset'
+import { LEVELS, TOWER, TOWER_HEIGHT, getFloor } from '../../data/hotel'
+
+// Position de la tour dans le repère OSM (x = est, z = sud) : sur l'avenue des FAR, façade au sud.
+export const TOWER_POS = [8, 0, -14]
+
+// Ciel du crépuscule (violet → lavande à l'horizon, comme sur la photo).
+function SkyDome() {
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      top: { value: new THREE.Color('#2e2b63') },
+      mid: { value: new THREE.Color('#6f5fa8') },
+      horizon: { value: new THREE.Color('#c7a6cf') },
+    },
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; varying vec3 vP;
+      void main(){ float h = max(vP.y, 0.0);
+        vec3 c = mix(horizon, mid, smoothstep(0.0, 0.18, h));
+        c = mix(c, top, smoothstep(0.18, 0.75, h));
+        gl_FragColor = vec4(c, 1.0); }`,
+  }), [])
+  return (
+    <mesh material={mat} scale={1800} raycast={() => null} renderOrder={-1}>
+      <sphereGeometry args={[1, 32, 16]} />
+    </mesh>
+  )
+}
+
+// Projecteurs qui éclairent la façade blanche depuis le parvis (mise en lumière nocturne).
+function FacadeLights() {
+  const front = TOWER.D / 2 + TOWER.bulge
+  const targets = useMemo(() => [-14, 0, 14].map(() => new THREE.Object3D()), [])
+  return (
+    <group>
+      {[-14, 0, 14].map((x, i) => (
+        <group key={x}>
+          <primitive object={targets[i]} position={[x, 50, front]} />
+          <spotLight position={[x * 1.3, 1, front + 14]} target={targets[i]} angle={0.55} penumbra={1} intensity={900} distance={160} decay={1.4} color="#ffe2c0" />
+        </group>
+      ))}
+    </group>
+  )
+}
+
+const P = new THREE.Vector3(...TOWER_POS)
+// Vue initiale : cadrage de la photo (contre-plongée depuis l'autre côté de l'avenue).
+export const VIEWS = {
+  photo: { pos: [P.x + 12, 50, P.z + 182], target: [P.x, TOWER_HEIGHT * 0.42, P.z] },
+  floor: (n) => {
+    const y = LEVELS[n].y
+    return { pos: [P.x + 6, y + 50, P.z + 44], target: [P.x, y, P.z + 2] }
+  },
+}
+
+function Rig({ selected, fly }) {
+  const ref = useRef()
+  const { size, camera } = useThree()
+  const narrow = size.width < 760
+  useEffect(() => {
+    const c = ref.current
+    if (!c) return
+    // outil de développement : ?cam=x,y,z,cx,cy,cz place la caméra précisément
+    const dbg = new URLSearchParams(window.location.search).get('cam')?.split(',').map(Number)
+    const v = dbg?.length === 6 ? { pos: dbg.slice(0, 3), target: dbg.slice(3) } : selected != null ? VIEWS.floor(selected) : VIEWS.photo
+    // écran étroit (portrait) : champ de vision élargi plutôt que caméra éloignée (brouillard)
+    camera.fov = narrow ? 62 : 36
+    camera.updateProjectionMatrix()
+    const k = narrow ? 1.12 : 1
+    const pos = v.pos.map((p, i) => v.target[i] + (p - v.target[i]) * k)
+    c.setLookAt(...pos, ...v.target, fly.current)
+    // en mode étage, le panneau latéral occupe la droite : on décale le cadrage
+    c.setFocalOffset(selected != null && !narrow ? 11 : 0, selected != null && narrow ? -8 : 0, 0, fly.current)
+    fly.current = true
+  }, [selected, narrow, fly, camera])
+  return (
+    <CameraControls
+      ref={ref}
+      makeDefault
+      minDistance={12}
+      maxDistance={420}
+      maxPolarAngle={Math.PI * 0.49}
+      smoothTime={0.6}
+      draggingSmoothTime={0.15}
+      dollySpeed={0.6}
+    />
+  )
+}
+
+function Loader() {
+  const { active, progress } = useProgress()
+  if (!active) return null
+  return (
+    <div className="room-loader room-loader--soft">
+      <span>Chargement des textures… {Math.round(progress)} %</span>
+      <i><b style={{ width: `${progress}%` }} /></i>
+    </div>
+  )
+}
+
+export default function ExteriorScene({ hovered, selected, selectedUnit, onHover, onSelect, onSelectUnit }) {
+  const [dpr, setDpr] = useState(1.5)
+  const fly = useRef(false)
+  const floor = selected != null ? getFloor(selected) : null
+  const plazaPalms = useMemo(() => {
+    const front = TOWER_POS[2] + TOWER.D / 2 + TOWER.bulge
+    return [-20, -14, 14, 20, 28, 34, 40].map((dx, i) => ({ x: TOWER_POS[0] + dx, z: front + 6 + (i % 2) * 2.5 }))
+  }, [])
+  return (
+    <>
+    <Canvas
+      shadows="soft"
+      dpr={dpr}
+      gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
+      camera={{ position: VIEWS.photo.pos, fov: 36, near: 1, far: 4000 }}
+      onPointerMissed={() => onHover(null)}
+    >
+      <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr(1.5)} />
+      <AdaptiveDpr pixelated />
+      <color attach="background" args={['#3a3470']} />
+      <fog attach="fog" args={['#8a76ad', 380, 1400]} />
+      <SkyDome />
+      <hemisphereLight args={['#8f86c8', '#3b3340', 0.9]} />
+      <directionalLight position={[-160, 140, -60]} intensity={0.5} color="#b4a8e8" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0005}>
+        <orthographicCamera attach="shadow-camera" args={[-120, 120, 120, -120, 10, 600]} />
+      </directionalLight>
+      <Suspense fallback={null}>
+        <Environment files="/hdri/dusk.hdr" environmentIntensity={0.45} />
+        <group position={TOWER_POS}>
+          <Tower hovered={hovered} selected={selected} onHover={onHover} onSelect={onSelect} />
+          <FacadeLights />
+          {floor && floor.kind === 'rooms' && <FloorInset floor={floor} selected={selectedUnit} onSelect={onSelectUnit} />}
+          {/* aile basse à l'est (restaurant, auvent éclairé) */}
+          <group position={[TOWER.W / 2 + 13, 0, 1]}>
+            <mesh position={[0, 4.2, 0]} castShadow receiveShadow>
+              <boxGeometry args={[24, 8.4, 20]} />
+              <meshStandardMaterial color="#ece7de" roughness={0.85} />
+            </mesh>
+            <mesh position={[0, 2.2, 10.05]}>
+              <planeGeometry args={[22, 3.6]} />
+              <meshBasicMaterial color={new THREE.Color(1.3, 0.9, 0.55)} toneMapped={false} />
+            </mesh>
+            <mesh position={[0, 4.4, 11.6]} castShadow>
+              <boxGeometry args={[24, 0.25, 3.4]} />
+              <meshStandardMaterial color="#e6e0d5" roughness={0.6} />
+            </mesh>
+            <mesh position={[0, 8.5, 0]}>
+              <boxGeometry args={[23, 0.4, 19]} />
+              <meshStandardMaterial color="#5e7a45" roughness={1} />
+            </mesh>
+          </group>
+          {/* bassin miroir sombre devant l'entrée, bordé de haies basses (photo « Entrée marbre ») */}
+          <group position={[0, 0, TOWER.D / 2 + 8.5]}>
+            <mesh position={[0, 0.28, 0]} castShadow receiveShadow><boxGeometry args={[11, 0.56, 2.6]} /><meshStandardMaterial color="#2a2826" roughness={0.5} /></mesh>
+            <mesh position={[0, 0.57, 0]} rotation-x={-Math.PI / 2}><planeGeometry args={[10.6, 2.2]} /><meshStandardMaterial color="#0d1012" metalness={0.9} roughness={0.04} envMapIntensity={1.5} /></mesh>
+            {[-1, 1].map((sd) => (
+              <group key={sd}>
+                <mesh position={[0, 0.45, sd * 2.1]} castShadow><boxGeometry args={[14, 0.9, 1.1]} /><meshStandardMaterial color="#344d2b" roughness={1} /></mesh>
+                {Array.from({ length: 20 }, (_, i) => <mesh key={i} position={[-6.7 + i * 0.7, 0.9, sd * 2.1 + ((i * 37) % 5 - 2) * 0.08]} castShadow><icosahedronGeometry args={[0.42 + ((i * 13) % 4) * 0.04, 1]} /><meshStandardMaterial color={i % 2 ? '#3b5a30' : '#2f4a27'} roughness={1} /></mesh>)}
+              </group>
+            ))}
+          </group>
+          {/* haies basses le long du trottoir */}
+          {[-24, 24].map((x) => (
+            <mesh key={x} position={[x, 0.42, TOWER.D / 2 + 12.5]} castShadow><boxGeometry args={[18, 0.84, 1.4]} /><meshStandardMaterial color="#33502b" roughness={1} /></mesh>
+          ))}
+        </group>
+        <City plazaPalms={plazaPalms} />
+      </Suspense>
+      <Rig selected={selected} fly={fly} />
+      <EffectComposer multisampling={0} enableNormalPass={false}>
+        <N8AO halfRes aoRadius={3} distanceFalloff={1} intensity={2.2} quality="medium" />
+        <Bloom mipmapBlur intensity={0.85} luminanceThreshold={1} luminanceSmoothing={0.25} radius={0.75} />
+        <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
+        <Vignette eskil={false} offset={0.3} darkness={0.55} />
+        <SMAA />
+      </EffectComposer>
+    </Canvas>
+    <Loader />
+    </>
+  )
+}

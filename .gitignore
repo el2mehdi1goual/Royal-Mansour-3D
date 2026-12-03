@@ -1,0 +1,15 @@
+# Node / Vite
+node_modules/
+dist/
+.env
+.env.local
+
+# Visual Studio / .NET (backend à venir)
+.vs/
+bin/
+obj/
+*.user
+*.suo
+
+# Outils locaux
+.claude/
