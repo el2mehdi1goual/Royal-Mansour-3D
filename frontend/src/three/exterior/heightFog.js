@@ -36,11 +36,23 @@ const PATCH = {
 #endif`,
 }
 
+// Compteur de références : React (StrictMode) peut installer deux fois et restaurer dans n'importe quel
+// ordre ; les chunks d'origine sont gardés une seule fois et remis quand plus personne n'en a besoin.
+let originals = null
+let users = 0
+
 export function installHeightFog() {
-  const saved = {}
-  for (const k of Object.keys(PATCH)) {
-    saved[k] = THREE.ShaderChunk[k]
-    THREE.ShaderChunk[k] = PATCH[k]
+  if (users === 0) {
+    originals = {}
+    for (const k of Object.keys(PATCH)) originals[k] = THREE.ShaderChunk[k]
+    Object.assign(THREE.ShaderChunk, PATCH)
   }
-  return () => Object.assign(THREE.ShaderChunk, saved)
+  users++
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    users--
+    if (users === 0) { Object.assign(THREE.ShaderChunk, originals); originals = null }
+  }
 }

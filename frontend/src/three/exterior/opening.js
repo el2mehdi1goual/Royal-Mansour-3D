@@ -37,3 +37,10 @@ export function levelLit(i, count, p) {
   if (p >= 1) return 1
   return clamp01((p - (i / count - LEAD)) / RAMP)
 }
+
+// Instant (ms) où démarre l'horloge du plan : à l'ouverture du rideau, mais jamais avant que la
+// scène (textures, HDRI, tour) soit prête — sinon la caméra survolerait un ciel vide.
+export function openingClockStart({ mountedAt, readyAt }) {
+  if (readyAt == null) return null
+  return Math.max(mountedAt + OPENING.start * 1000, readyAt)
+}

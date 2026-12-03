@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { CameraControls, Environment, PerformanceMonitor, AdaptiveDpr, useProgress } from '@react-three/drei'
 import { EffectComposer, Bloom, N8AO, SMAA, ToneMapping, Vignette } from '@react-three/postprocessing'
@@ -8,7 +8,7 @@ import Tower from './Tower'
 import City from './City'
 import FloorInset from './FloorInset'
 import { installHeightFog } from './heightFog'
-import { OPENING, openingProgress, openingPose, levelLit } from './opening'
+import { OPENING, openingProgress, openingPose, levelLit, openingClockStart } from './opening'
 import { LEVELS, TOWER, TOWER_HEIGHT, getFloor } from '../../data/hotel'
 
 // Position de la tour dans le repère OSM (x = est, z = sud) : sur l'avenue des FAR, façade au sud.
@@ -79,7 +79,7 @@ export const VIEWS = {
 // Plan d'ouverture : départ au ras du parvis, regard levé vers la façade.
 const OPENING_START = { pos: [P.x, 2.5, P.z + 58], target: [P.x, 24, P.z] }
 
-function Rig({ selected, fly, opening, litMats, onOpeningDone }) {
+function Rig({ selected, fly, opening, litMats, onOpeningDone, readyAt }) {
   const ref = useRef()
   const { size, camera, gl } = useThree()
   const narrow = size.width < 760
@@ -106,8 +106,10 @@ function Rig({ selected, fly, opening, litMats, onOpeningDone }) {
     const c = ref.current
     if (!o || !o.end || !c) return
     const now = performance.now()
-    // l'horloge démarre à l'ouverture du rideau, ou au premier rendu si la scène a chargé plus tard
-    if (o.t0 == null) o.t0 = Math.max(opening.at + OPENING.start * 1000, now)
+    // l'horloge démarre à l'ouverture du rideau, mais jamais avant que la tour soit chargée :
+    // en attendant, la caméra reste au parvis et les étages restent éteints
+    if (o.t0 == null) o.t0 = openingClockStart({ mountedAt: opening.at, readyAt: readyAt.current })
+    if (o.t0 == null) return
     const t = OPENING.start + Math.max(0, now - o.t0) / 1000
     const p = openingProgress(t)
     const pose = openingPose(p, OPENING_START, o.end)
@@ -156,6 +158,20 @@ function Rig({ selected, fly, opening, litMats, onOpeningDone }) {
   )
 }
 
+// Monté dans le Suspense : ne s'exécute qu'une fois textures et HDRI chargés ; on compile ensuite
+// tous les shaders hors du rendu pour que le plan d'ouverture ne démarre pas sur des saccades.
+function SceneReady({ onReady }) {
+  const { gl, scene, camera } = useThree()
+  useEffect(() => {
+    let alive = true
+    const done = () => { if (alive) onReady(performance.now()) }
+    if (gl.compileAsync) gl.compileAsync(scene, camera).then(done, done)
+    else done()
+    return () => { alive = false }
+  }, [gl, scene, camera, onReady])
+  return null
+}
+
 function Loader() {
   const { active, progress } = useProgress()
   if (!active) return null
@@ -170,8 +186,11 @@ function Loader() {
 export default function ExteriorScene({ hovered, selected, selectedUnit, onHover, onSelect, onSelectUnit, opening, onOpeningDone }) {
   const [dpr, setDpr] = useState(1.5)
   // la brume au sol doit être en place avant la compilation des matériaux de la scène
-  const restoreFog = useMemo(() => installHeightFog(), [])
-  useEffect(() => restoreFog, [restoreFog])
+  // (effet de layout : avant le premier rendu du Canvas, et sûr sous StrictMode grâce au compteur)
+  useLayoutEffect(() => installHeightFog(), [])
+  // instant où la scène est prête (textures chargées, shaders compilés) : le plan d'ouverture l'attend
+  const readyAt = useRef(null)
+  const onReady = useCallback((t) => { readyAt.current = t }, [])
   const fly = useRef(false)
   // pendant le plan d'ouverture (compilation des shaders + caméra en mouvement), le moniteur de
   // performance verrait une baisse passagère et réduirait la résolution pour de bon : on l'active après.
@@ -245,8 +264,9 @@ export default function ExteriorScene({ hovered, selected, selectedUnit, onHover
           ))}
         </group>
         <City plazaPalms={plazaPalms} />
+        <SceneReady onReady={onReady} />
       </Suspense>
-      <Rig selected={selected} fly={fly} opening={opening} litMats={litMats} onOpeningDone={handleOpeningDone} />
+      <Rig selected={selected} fly={fly} opening={opening} litMats={litMats} onOpeningDone={handleOpeningDone} readyAt={readyAt} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={3} distanceFalloff={1} intensity={2.2} quality="medium" />
         <Bloom mipmapBlur intensity={0.85} luminanceThreshold={1} luminanceSmoothing={0.25} radius={0.75} />
