@@ -12,7 +12,7 @@ export function windowVariant(r) {
   if (v < 0.08) return { kind: 'off', tint: new THREE.Color(0.06, 0.07, 0.1), curtain, lamp: false }
   if (v < 0.1) return { kind: 'red', tint: new THREE.Color(1.25, 0.2, 0.1), curtain, lamp }
   const k = 0.8 + r() * 0.4
-  return { kind: 'warm', tint: new THREE.Color(1.0 * k, (0.68 + r() * 0.08) * k, (0.3 + r() * 0.06) * k), curtain, lamp }
+  return { kind: 'warm', tint: new THREE.Color(1.0 * k, (0.58 + r() * 0.07) * k, (0.18 + r() * 0.05) * k), curtain, lamp }
 }
 
 const VERT_HEAD = /* glsl */ `
@@ -96,7 +96,7 @@ const FRAG_EMISSIVE = /* glsl */ `
   #ifdef USE_COLOR
     tint = vColor.rgb;
   #endif
-  totalEmissiveRadiance = roomColor(vPaneUv, normalize(vRayLocal)) * tint * uLit * 1.6;
+  totalEmissiveRadiance = roomColor(vPaneUv, normalize(vRayLocal)) * tint * uLit * 2.0;
 }
 `
 
