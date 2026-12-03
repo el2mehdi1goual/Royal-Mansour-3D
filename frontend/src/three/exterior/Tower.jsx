@@ -5,6 +5,7 @@ import { LEVELS, TOWER, TOWER_HEIGHT, towerPolygon, floors } from '../../data/ho
 import { edges, wallGeometry, capGeometry, extrudePolygon, offsetPolygon } from './geom'
 import { emissiveInstanceMaterial } from './geom'
 import { createInteriorWindowMaterial, windowVariant, paneGeometry } from './interiorWindow'
+import { patchStone } from './stoneMaterial'
 import { usePBR, rng } from '../pbr'
 
 // Tour du Royal Mansour Casablanca reconstituée d'après la photo de référence :
@@ -89,6 +90,9 @@ function setInst(mesh, i, x, y, z, rotY, sx = 1, sy = 1, sz = 1, fwd = 0) {
   mesh.setMatrixAt(i, _o.matrix)
 }
 
+// Matériau pierre d'un niveau : créé par R3F (comme avant), puis patché avant sa compilation.
+const patchStoneRef = (m) => { if (m && !m.userData.stoneUniforms) patchStone(m, { towerHeight: TOWER_HEIGHT }) }
+
 function StoneLevel({ level, stone, hidden, cut, onMaterials }) {
   const { y, h, n } = level
   const glassRef = useRef(), sillRef = useRef(), logRef = useRef(), logGlassRef = useRef(), railRef = useRef()
@@ -130,16 +134,12 @@ function StoneLevel({ level, stone, hidden, cut, onMaterials }) {
   if (hidden) return null
   if (cut) {
     return (
-      <mesh geometry={parapet} castShadow receiveShadow>
-        <meshStandardMaterial color={STONE} {...stone} roughness={0.85} />
-      </mesh>
+      <mesh geometry={parapet} castShadow receiveShadow><meshStandardMaterial ref={patchStoneRef} color={STONE} {...stone} roughness={0.85} /></mesh>
     )
   }
   return (
     <group>
-      <mesh geometry={wall} userData={{ level: n }} receiveShadow castShadow>
-        <meshStandardMaterial color={STONE} {...stone} roughness={0.85} />
-      </mesh>
+      <mesh geometry={wall} userData={{ level: n }} receiveShadow castShadow><meshStandardMaterial ref={patchStoneRef} color={STONE} {...stone} roughness={0.85} /></mesh>
       <mesh geometry={band} raycast={() => null}>
         <meshStandardMaterial color="#f6f2ea" roughness={0.6} />
       </mesh>
@@ -189,7 +189,7 @@ function GlassLevel({ level, hidden, cut }) {
     mullRef.current.instanceMatrix.needsUpdate = true
   }, [mullions, y, h, hidden, cut])
   if (hidden) return null
-  const glow = 0.55 + ((n * 37) % 10) / 25
+  const glow = (0.55 + ((n * 37) % 10) / 25) * 1.25
   return (
     <group>
       <mesh geometry={spandrel} userData={{ level: n }}>
@@ -198,7 +198,7 @@ function GlassLevel({ level, hidden, cut }) {
       {!cut && (
         <>
           <mesh geometry={glass} userData={{ level: n }}>
-            <meshStandardMaterial color="#1b2430" metalness={0.85} roughness={0.04} transparent opacity={0.42} envMapIntensity={1.6} side={THREE.DoubleSide} depthWrite={false} />
+            <meshPhysicalMaterial color="#1b2430" metalness={0.2} roughness={0.03} transparent opacity={0.78} envMapIntensity={2} emissive="#ffc98a" emissiveIntensity={0.55} side={THREE.DoubleSide} depthWrite={false} />
           </mesh>
           <instancedMesh ref={mullRef} args={[null, null, mullions.length]} raycast={() => null}>
             <boxGeometry />
@@ -219,7 +219,7 @@ function GlassLevel({ level, hidden, cut }) {
 // Socle (photos « Entrée marbre », « Arcade trottoir ») : rez-de-chaussée en retrait sous un avant-toit
 // profond, parement en marbre doré veiné, colonnes rondes en marbre, vitrines à cadre bronze,
 // marquise vitrée suspendue par câbles sur poutres noires, appliques laiton, lanternes cylindriques.
-function Podium({ stone }) {
+function Podium() {
   const { h } = LEVELS[0]
   const onyx = usePBR('marble', [1, 1])
   const inset = useMemo(() => offsetPolygon(POLY, -3.2), [])
@@ -352,6 +352,23 @@ function Crown() {
   const slab = useMemo(() => extrudePolygon(roofPoly, top + 0.25, 0.85), [roofPoly, top])
   const edgeGlow = useMemo(() => wallGeometry(offsetPolygon(roofPoly, -0.15), top + 0.18, top + 0.3, 2), [roofPoly, top])
   const under = useMemo(() => capGeometry(offsetPolygon(roofPoly, -0.05), top + 0.24), [roofPoly, top])
+  // rangée de spots encastrés sous le bord de l'auvent (photo)
+  const spots = useMemo(() => {
+    const out = []
+    for (const e of edges(offsetPolygon(roofPoly, -0.6))) {
+      const k = Math.max(1, Math.round(e.len / 2.2))
+      for (let i = 0; i < k; i++) out.push([e.a[0] + e.dir[0] * (e.len * (i + 0.5)) / k, e.a[1] + e.dir[1] * (e.len * (i + 0.5)) / k])
+    }
+    return out
+  }, [roofPoly])
+  const spotRef = useRef()
+  useLayoutEffect(() => {
+    spots.forEach(([x, z], i) => {
+      _o.position.set(x, top + 0.23, z); _o.rotation.set(Math.PI / 2, 0, 0); _o.scale.set(1, 1, 1); _o.updateMatrix()
+      spotRef.current.setMatrixAt(i, _o.matrix)
+    })
+    spotRef.current.instanceMatrix.needsUpdate = true
+  }, [spots, top])
   return (
     <group raycast={() => null}>
       <mesh geometry={slab} castShadow>
@@ -360,6 +377,10 @@ function Crown() {
       <mesh geometry={under}>
         <meshStandardMaterial color="#f6efe2" emissive="#ffcf8f" emissiveIntensity={0.35} side={THREE.DoubleSide} />
       </mesh>
+      <instancedMesh ref={spotRef} args={[null, null, spots.length]} raycast={() => null}>
+        <circleGeometry args={[0.12, 12]} />
+        <meshBasicMaterial color={new THREE.Color(3, 2.4, 1.6)} toneMapped={false} side={THREE.DoubleSide} />
+      </instancedMesh>
       <mesh geometry={edgeGlow}>
         <meshBasicMaterial color={new THREE.Color(2.2, 1.7, 1.1)} toneMapped={false} side={THREE.DoubleSide} />
       </mesh>
@@ -407,7 +428,7 @@ export default function Tower({ hovered, selected, onHover, onSelect }) {
   const cut = selected
   return (
     <group {...handlers}>
-      <Podium stone={stone} />
+      <Podium />
       {LEVELS.slice(1).map((l) =>
         l.glazed
           ? <GlassLevel key={l.n} level={l} hidden={cut != null && l.n > cut} cut={cut === l.n} />

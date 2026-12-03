@@ -7,6 +7,7 @@ import * as THREE from 'three'
 import Tower from './Tower'
 import City from './City'
 import FloorInset from './FloorInset'
+import { installHeightFog } from './heightFog'
 import { LEVELS, TOWER, TOWER_HEIGHT, getFloor } from '../../data/hotel'
 
 // Position de la tour dans le repère OSM (x = est, z = sud) : sur l'avenue des FAR, façade au sud.
@@ -22,12 +23,23 @@ function SkyDome() {
       top: { value: new THREE.Color('#2e2b63') },
       mid: { value: new THREE.Color('#6f5fa8') },
       horizon: { value: new THREE.Color('#c7a6cf') },
+      pink: { value: new THREE.Color('#d9a7c9') },
     },
     vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; varying vec3 vP;
+    // dégradé de la photo + bande rosée à l'horizon + voiles nuageux très légers (pas d'étoiles)
+    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 pink; varying vec3 vP;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
       void main(){ float h = max(vP.y, 0.0);
         vec3 c = mix(horizon, mid, smoothstep(0.0, 0.18, h));
         c = mix(c, top, smoothstep(0.18, 0.75, h));
+        c = mix(c, pink, (1.0 - smoothstep(0.0, 0.06, h)) * 0.55);
+        float az = atan(vP.z, vP.x);
+        float wisps = fbm(vec2(az * 3.0, h * 14.0)) * fbm(vec2(az * 7.0 + 3.0, h * 4.0));
+        float band = smoothstep(0.05, 0.12, h) * (1.0 - smoothstep(0.18, 0.3, h));
+        c += (horizon - c) * 0.35 * band * smoothstep(0.18, 0.4, wisps) ;
         gl_FragColor = vec4(c, 1.0); }`,
   }), [])
   return (
@@ -110,6 +122,9 @@ function Loader() {
 
 export default function ExteriorScene({ hovered, selected, selectedUnit, onHover, onSelect, onSelectUnit }) {
   const [dpr, setDpr] = useState(1.5)
+  // la brume au sol doit être en place avant la compilation des matériaux de la scène
+  const restoreFog = useMemo(() => installHeightFog(), [])
+  useEffect(() => restoreFog, [restoreFog])
   const fly = useRef(false)
   const floor = selected != null ? getFloor(selected) : null
   const plazaPalms = useMemo(() => {
