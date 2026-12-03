@@ -1,5 +1,5 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { Canvas, useThree } from '@react-three/fiber'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { CameraControls, Environment, PerformanceMonitor, AdaptiveDpr, useProgress } from '@react-three/drei'
 import { EffectComposer, Bloom, N8AO, SMAA, ToneMapping, Vignette } from '@react-three/postprocessing'
 import { ToneMappingMode } from 'postprocessing'
@@ -8,6 +8,7 @@ import Tower from './Tower'
 import City from './City'
 import FloorInset from './FloorInset'
 import { installHeightFog } from './heightFog'
+import { OPENING, openingProgress, openingPose, levelLit } from './opening'
 import { LEVELS, TOWER, TOWER_HEIGHT, getFloor } from '../../data/hotel'
 
 // Position de la tour dans le repère OSM (x = est, z = sud) : sur l'avenue des FAR, façade au sud.
@@ -75,10 +76,47 @@ export const VIEWS = {
   },
 }
 
-function Rig({ selected, fly }) {
+// Plan d'ouverture : départ au ras du parvis, regard levé vers la façade.
+const OPENING_START = { pos: [P.x, 2.5, P.z + 58], target: [P.x, 24, P.z] }
+
+function Rig({ selected, fly, opening, litMats, onOpeningDone }) {
   const ref = useRef()
-  const { size, camera } = useThree()
+  const { size, camera, gl } = useThree()
   const narrow = size.width < 760
+  // état du plan d'ouverture : null quand il ne joue pas (ou plus)
+  const run = useRef(opening ? { end: null, t0: null, copied: false } : null)
+  const setLit = useCallback((fn) => litMats.current.forEach((mats, n) => mats.forEach((m) => { m.userData.uniforms.uLit.value = fn(n) })), [litMats])
+  const finish = useCallback(() => {
+    if (!run.current) return
+    run.current = null
+    setLit(() => 1)
+    onOpeningDone?.()
+  }, [setLit, onOpeningDone])
+
+  // tout geste de l'utilisateur interrompt le plan : la caméra reste où elle est
+  useEffect(() => {
+    const el = gl.domElement
+    const stop = () => finish()
+    for (const ev of ['pointerdown', 'wheel', 'touchstart']) el.addEventListener(ev, stop, { passive: true })
+    return () => { for (const ev of ['pointerdown', 'wheel', 'touchstart']) el.removeEventListener(ev, stop) }
+  }, [gl, finish])
+
+  useFrame(() => {
+    const o = run.current
+    const c = ref.current
+    if (!o || !o.end || !c) return
+    const now = performance.now()
+    // l'horloge démarre à l'ouverture du rideau, ou au premier rendu si la scène a chargé plus tard
+    if (o.t0 == null) o.t0 = Math.max(opening.at + OPENING.start * 1000, now)
+    const t = OPENING.start + Math.max(0, now - o.t0) / 1000
+    const p = openingProgress(t)
+    const pose = openingPose(p, OPENING_START, o.end)
+    c.setLookAt(...pose.pos, ...pose.target, false)
+    setLit((n) => levelLit(n, LEVELS.length, p))
+    if (!o.copied && t >= OPENING.copyAt) { o.copied = true; onOpeningDone?.() }
+    if (p >= 1) finish()
+  })
+
   useEffect(() => {
     const c = ref.current
     if (!c) return
@@ -90,11 +128,20 @@ function Rig({ selected, fly }) {
     camera.updateProjectionMatrix()
     const k = narrow ? 1.12 : 1
     const pos = v.pos.map((p, i) => v.target[i] + (p - v.target[i]) * k)
+    if (run.current && !run.current.end && selected == null && !dbg) {
+      // premier montage avec ouverture : on part du parvis, le cadrage final devient la destination
+      run.current.end = { pos, target: v.target }
+      c.setLookAt(...OPENING_START.pos, ...OPENING_START.target, false)
+      setLit((n) => levelLit(n, LEVELS.length, 0))
+      fly.current = true
+      return
+    }
+    if (run.current) finish() // un étage a été choisi pendant le plan : on l'interrompt
     c.setLookAt(...pos, ...v.target, fly.current)
     // en mode étage, le panneau latéral occupe la droite : on décale le cadrage
     c.setFocalOffset(selected != null && !narrow ? 11 : 0, selected != null && narrow ? -8 : 0, 0, fly.current)
     fly.current = true
-  }, [selected, narrow, fly, camera])
+  }, [selected, narrow, fly, camera, finish, setLit])
   return (
     <CameraControls
       ref={ref}
@@ -120,12 +167,15 @@ function Loader() {
   )
 }
 
-export default function ExteriorScene({ hovered, selected, selectedUnit, onHover, onSelect, onSelectUnit }) {
+export default function ExteriorScene({ hovered, selected, selectedUnit, onHover, onSelect, onSelectUnit, opening, onOpeningDone }) {
   const [dpr, setDpr] = useState(1.5)
   // la brume au sol doit être en place avant la compilation des matériaux de la scène
   const restoreFog = useMemo(() => installHeightFog(), [])
   useEffect(() => restoreFog, [restoreFog])
   const fly = useRef(false)
+  // matériaux de vitres par niveau, pour allumer les étages pendant le plan d'ouverture
+  const litMats = useRef(new Map())
+  const onMaterials = useCallback((n, mats) => { litMats.current.set(n, mats) }, [])
   const floor = selected != null ? getFloor(selected) : null
   const plazaPalms = useMemo(() => {
     const front = TOWER_POS[2] + TOWER.D / 2 + TOWER.bulge
@@ -152,7 +202,7 @@ export default function ExteriorScene({ hovered, selected, selectedUnit, onHover
       <Suspense fallback={null}>
         <Environment files="/hdri/dusk.hdr" environmentIntensity={0.45} />
         <group position={TOWER_POS}>
-          <Tower hovered={hovered} selected={selected} onHover={onHover} onSelect={onSelect} />
+          <Tower hovered={hovered} selected={selected} onHover={onHover} onSelect={onSelect} onMaterials={onMaterials} />
           <FacadeLights />
           {floor && floor.kind === 'rooms' && <FloorInset floor={floor} selected={selectedUnit} onSelect={onSelectUnit} />}
           {/* aile basse à l'est (restaurant, auvent éclairé) */}
@@ -192,7 +242,7 @@ export default function ExteriorScene({ hovered, selected, selectedUnit, onHover
         </group>
         <City plazaPalms={plazaPalms} />
       </Suspense>
-      <Rig selected={selected} fly={fly} />
+      <Rig selected={selected} fly={fly} opening={opening} litMats={litMats} onOpeningDone={onOpeningDone} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={3} distanceFalloff={1} intensity={2.2} quality="medium" />
         <Bloom mipmapBlur intensity={0.85} luminanceThreshold={1} luminanceSmoothing={0.25} radius={0.75} />

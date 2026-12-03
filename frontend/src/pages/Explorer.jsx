@@ -1,11 +1,34 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { floors, getFloor, getCategory, GROUP_COLORS, GROUP_LABELS, APPROX_NOTE } from '../data/hotel'
 import { formatMAD } from '../services/api'
 import { ordinal, floorSummary } from '../components/floorText'
 import HomeSections from '../components/HomeSections'
 import NotFound from '../components/NotFound'
+import Intro from '../components/Intro'
+import { shouldPlayOpening } from '../three/exterior/opening'
+
+const OPENING_KEY = 'rm-opening-seen'
+
+// Décidé une fois par chargement de page (StrictMode appelle les initialiseurs deux fois) :
+// première visite de l'accueil dans la session, sans « réduire les animations ». Consommé au démontage,
+// pour ne jamais rejouer en revenant d'une autre page.
+let openingDecision
+let openingConsumed = false
+function getOpening(path) {
+  if (openingConsumed) return null
+  if (openingDecision === undefined) openingDecision = decideOpening(path)
+  return openingDecision
+}
+function decideOpening(path) {
+  let seen = true
+  try { seen = sessionStorage.getItem(OPENING_KEY) === '1' } catch { /* stockage indisponible : pas d'ouverture */ }
+  const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  const play = shouldPlayOpening({ path, seen, reducedMotion })
+  if (play) try { sessionStorage.setItem(OPENING_KEY, '1') } catch { /* ignore */ }
+  return play ? { at: performance.now() } : null
+}
 
 const ExteriorScene = lazy(() => import('../three/exterior/ExteriorScene'))
 
@@ -48,6 +71,11 @@ function UnitCard({ unit, onClose }) {
 export default function Explorer() {
   const { n } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
+  const [opening] = useState(() => getOpening(location.pathname))
+  useEffect(() => () => { openingConsumed = true }, [])
+  const [openingDone, setOpeningDone] = useState(!opening)
+  const endOpening = useCallback(() => setOpeningDone(true), [])
   const floor = n != null ? getFloor(n) : null
   const selected = floor && floor.kind === 'rooms' ? floor.number : null
   const [hovered, setHovered] = useState(null)
@@ -79,11 +107,13 @@ export default function Explorer() {
             onHover={setHovered}
             onSelect={pick}
             onSelectUnit={setUnitNo}
+            opening={opening}
+            onOpeningDone={endOpening}
           />
         </Suspense>
 
         <AnimatePresence>
-          {selected == null && (
+          {selected == null && openingDone && (
             <motion.div className="tower-hero__copy" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }}>
               <p className="kicker">Avenue des FAR · Casablanca</p>
               <h1 className="display">Royal Mansour</h1>
@@ -175,6 +205,7 @@ export default function Explorer() {
       </section>
 
       {selected == null && <HomeSections />}
+      {opening && !openingDone && <Intro />}
     </motion.main>
   )
 }

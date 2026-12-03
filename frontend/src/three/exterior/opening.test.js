@@ -37,6 +37,13 @@ describe('openingPose', () => {
     close(p0.pos, S.pos); close(p0.target, S.target)
     close(p1.pos, E.pos); close(p1.target, E.target)
   })
+  it('is already above the 3-storey street front before pulling back past it', () => {
+    // les immeubles du couloir de vue (~10 m) commencent à ~14 m devant le point de départ
+    for (let p = 0; p <= 1; p += 0.01) {
+      const { pos } = openingPose(p, { pos: [8, 2.5, 44], target: [8, 24, -14] }, { pos: [20, 50, 168], target: [8, 34.65, -14] })
+      if (pos[2] > 56) expect(pos[1]).toBeGreaterThan(14)
+    }
+  })
   it('climbs before it pulls back (crane move)', () => {
     const { pos } = openingPose(0.3, S, E)
     const fy = (pos[1] - S.pos[1]) / (E.pos[1] - S.pos[1])
