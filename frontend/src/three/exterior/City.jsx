@@ -342,12 +342,37 @@ function StreetLights({ spots }) {
 }
 
 // ───────────── Traînées de phares (pose longue de la photo) ─────────────
+// Chaque voiture laisse une longue traînée continue, brillante à l'avant et qui s'éteint vers l'arrière.
+const TRAIL = 34
+const trailGeo = (() => {
+  const g = new THREE.BoxGeometry(1, 1, 1)
+  // tête de la traînée vers +z (lookAt oriente +z vers la direction de marche)
+  g.translate(0, 0, -0.5)
+  return g
+})()
+const trailMats = new Map()
+function trailMaterial(color) {
+  const key = color.getHexString()
+  if (!trailMats.has(key)) {
+    trailMats.set(key, new THREE.ShaderMaterial({
+      uniforms: { uColor: { value: color } },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `varying float vK;
+        void main(){ vK = position.z + 1.0; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform vec3 uColor; varying float vK;
+        void main(){ gl_FragColor = vec4(uColor * pow(clamp(vK, 0.0, 1.0), 1.6), 1.0); }`,
+    }))
+  }
+  return trailMats.get(key)
+}
 function Traffic() {
   const lanes = useMemo(() => avenueWays.flatMap((w, wi) => [-1.8, 1.8].map((off) => {
     const pts = offsetLine(w.pts, off).map(([x, z]) => new THREE.Vector3(x, 0.75, z))
     return { curve: new THREE.CatmullRomCurve3(pts), color: wi % 2 ? new THREE.Color(4, 0.35, 0.25) : new THREE.Color(4, 3.4, 2.4) }
   })), [])
-  const PER = 26
+  const PER = 14
   const refs = useRef([])
   const state = useMemo(() => lanes.map(() => Array.from({ length: PER }, (_, i) => ({ t: i / PER + Math.random() * 0.02, v: 0.012 + Math.random() * 0.01 }))), [lanes])
   const tmp = useMemo(() => ({ p: new THREE.Vector3(), q: new THREE.Vector3() }), [])
@@ -361,7 +386,7 @@ function Traffic() {
         lane.curve.getPointAt(Math.min(1, c.t + 0.004), tmp.q)
         _o.position.copy(tmp.p)
         _o.lookAt(tmp.q)
-        _o.scale.set(0.16, 0.1, 9)
+        _o.scale.set(0.12, 0.08, TRAIL)
         _o.updateMatrix()
         mesh.setMatrixAt(i, _o.matrix)
       })
@@ -370,8 +395,8 @@ function Traffic() {
   })
   return lanes.map((lane, li) => (
     <instancedMesh key={li} ref={(m) => (refs.current[li] = m)} args={[null, null, PER]} raycast={() => null} frustumCulled={false}>
-      <boxGeometry />
-      <meshBasicMaterial color={lane.color} toneMapped={false} />
+      <primitive object={trailGeo} attach="geometry" />
+      <primitive object={trailMaterial(lane.color)} attach="material" />
     </instancedMesh>
   ))
 }
