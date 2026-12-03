@@ -21,10 +21,11 @@ const lerp = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k)
 // Mouvement de grue : la hauteur monte vite au début, le recul se fait ensuite.
 export function openingPose(p, start, end) {
   const climb = 1 - (1 - p) ** 2
+  const back = p * p // le recul attend que la caméra ait dépassé les toits du front de rue
   const pos = [
-    start.pos[0] + (end.pos[0] - start.pos[0]) * p,
+    start.pos[0] + (end.pos[0] - start.pos[0]) * back,
     start.pos[1] + (end.pos[1] - start.pos[1]) * climb,
-    start.pos[2] + (end.pos[2] - start.pos[2]) * p,
+    start.pos[2] + (end.pos[2] - start.pos[2]) * back,
   ]
   return { pos, target: lerp(start.target, end.target, climb) }
 }

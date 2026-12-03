@@ -410,7 +410,7 @@ function Highlight({ n, kind }) {
   )
 }
 
-export default function Tower({ hovered, selected, onHover, onSelect }) {
+export default function Tower({ hovered, selected, onHover, onSelect, onMaterials }) {
   const stone = usePBR('facade', [1, 1], { rough: false })
   const handlers = {
     onPointerMove: (e) => {
@@ -432,7 +432,7 @@ export default function Tower({ hovered, selected, onHover, onSelect }) {
       {LEVELS.slice(1).map((l) =>
         l.glazed
           ? <GlassLevel key={l.n} level={l} hidden={cut != null && l.n > cut} cut={cut === l.n} />
-          : <StoneLevel key={l.n} level={l} stone={stone} hidden={cut != null && l.n > cut} cut={cut === l.n} />,
+          : <StoneLevel key={l.n} level={l} stone={stone} hidden={cut != null && l.n > cut} cut={cut === l.n} onMaterials={onMaterials} />,
       )}
       {cut == null && <Crown />}
       {hovered != null && hovered !== cut && (cut == null || hovered < cut) && <Highlight n={hovered} kind={floors[hovered].kind} />}
