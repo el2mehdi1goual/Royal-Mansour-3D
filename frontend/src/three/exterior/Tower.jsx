@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
+import { useFrame } from '@react-three/fiber'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { LEVELS, TOWER, TOWER_HEIGHT, towerPolygon, floors } from '../../data/hotel'
 import { edges, wallGeometry, capGeometry, extrudePolygon, offsetPolygon } from './geom'
@@ -398,15 +399,26 @@ function Crown() {
   )
 }
 
-// Volume de surbrillance au survol / sélection d'un étage.
+// Survol d'un étage : un fin bandeau de lumière dorée au niveau de la dalle + un halo très léger,
+// qui apparaissent en fondu (≈150 ms). Étages publics : version froide et plus discrète.
 function Highlight({ n, kind }) {
   const { y, h } = LEVELS[n]
-  const geo = useMemo(() => extrudePolygon(offsetPolygon(POLY, 0.45), y + 0.05, h - 0.1), [y, h])
   const pub = kind === 'public'
+  const band = useMemo(() => wallGeometry(offsetPolygon(POLY, 0.14), y - 0.05, y + 0.32, 3), [y])
+  const halo = useMemo(() => wallGeometry(offsetPolygon(POLY, 0.5), y, y + h, 3), [y, h])
+  const bandMat = useMemo(() => new THREE.MeshBasicMaterial({ color: pub ? new THREE.Color(1.2, 1.3, 1.6) : new THREE.Color(3, 2.2, 1.0), transparent: true, opacity: 0, toneMapped: false, side: THREE.DoubleSide, depthWrite: false }), [pub])
+  const haloMat = useMemo(() => new THREE.MeshBasicMaterial({ color: pub ? '#b8c4e0' : '#ffcf7a', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }), [pub])
+  const target = pub ? [0.8, 0.12] : [1, 0.24]
+  useFrame((_, dt) => {
+    const k = Math.min(1, dt / 0.15)
+    bandMat.opacity += (target[0] - bandMat.opacity) * k
+    haloMat.opacity += (target[1] - haloMat.opacity) * k
+  })
   return (
-    <mesh geometry={geo} raycast={() => null} renderOrder={5}>
-      <meshBasicMaterial color={pub ? new THREE.Color(0.55, 0.6, 0.75) : new THREE.Color(2.4, 1.7, 0.7)} transparent opacity={pub ? 0.25 : 0.42} depthWrite={false} toneMapped={false} />
-    </mesh>
+    <group raycast={() => null}>
+      <mesh geometry={band} material={bandMat} raycast={() => null} renderOrder={5} />
+      <mesh geometry={halo} material={haloMat} raycast={() => null} renderOrder={5} />
+    </group>
   )
 }
 
@@ -435,7 +447,7 @@ export default function Tower({ hovered, selected, onHover, onSelect, onMaterial
           : <StoneLevel key={l.n} level={l} stone={stone} hidden={cut != null && l.n > cut} cut={cut === l.n} onMaterials={onMaterials} />,
       )}
       {cut == null && <Crown />}
-      {hovered != null && hovered !== cut && (cut == null || hovered < cut) && <Highlight n={hovered} kind={floors[hovered].kind} />}
+      {hovered != null && hovered !== cut && (cut == null || hovered < cut) && <Highlight key={hovered} n={hovered} kind={floors[hovered].kind} />}
     </group>
   )
 }
