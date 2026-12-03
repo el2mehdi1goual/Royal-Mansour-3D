@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { OPENING, shouldPlayOpening, openingProgress, openingPose, levelLit } from './opening'
+import { OPENING, shouldPlayOpening, openingProgress, openingPose, levelLit, openingClockStart } from './opening'
 
 const S = { pos: [0, 3, 30], target: [0, 40, 0] }
 const E = { pos: [12, 50, 182], target: [0, 30, 0] }
@@ -67,5 +67,17 @@ describe('levelLit', () => {
         prev = v
       }
     }
+  })
+})
+
+describe('openingClockStart', () => {
+  it('does not start while the scene is still loading', () => {
+    expect(openingClockStart({ mountedAt: 0, readyAt: null })).toBeNull()
+  })
+  it('starts when the curtain opens if the scene was ready before', () => {
+    expect(openingClockStart({ mountedAt: 1000, readyAt: 1500 })).toBe(1000 + OPENING.start * 1000)
+  })
+  it('waits for the scene when it is ready after the curtain', () => {
+    expect(openingClockStart({ mountedAt: 1000, readyAt: 9000 })).toBe(9000)
   })
 })
