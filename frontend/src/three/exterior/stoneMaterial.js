@@ -10,7 +10,7 @@ const JOINT = 1.4 // pas des joints verticaux, en mètres
 export function patchStone(material, { towerHeight }) {
   const uniforms = {
     uFlood: { value: new THREE.Color('#fff1dc') },
-    uFloodStrength: { value: 0.22 },
+    uFloodStrength: { value: 0.16 },
     uTowerHeight: { value: towerHeight },
   }
   material.userData.stoneUniforms = uniforms

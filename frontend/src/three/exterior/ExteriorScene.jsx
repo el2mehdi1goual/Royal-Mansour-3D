@@ -173,6 +173,10 @@ export default function ExteriorScene({ hovered, selected, selectedUnit, onHover
   const restoreFog = useMemo(() => installHeightFog(), [])
   useEffect(() => restoreFog, [restoreFog])
   const fly = useRef(false)
+  // pendant le plan d'ouverture (compilation des shaders + caméra en mouvement), le moniteur de
+  // performance verrait une baisse passagère et réduirait la résolution pour de bon : on l'active après.
+  const [monitorOn, setMonitorOn] = useState(!opening)
+  const handleOpeningDone = useCallback(() => { setMonitorOn(true); onOpeningDone?.() }, [onOpeningDone])
   // matériaux de vitres par niveau, pour allumer les étages pendant le plan d'ouverture
   const litMats = useRef(new Map())
   const onMaterials = useCallback((n, mats) => { litMats.current.set(n, mats) }, [])
@@ -190,7 +194,7 @@ export default function ExteriorScene({ hovered, selected, selectedUnit, onHover
       camera={{ position: VIEWS.photo.pos, fov: 36, near: 1, far: 4000 }}
       onPointerMissed={() => onHover(null)}
     >
-      <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr(1.5)} />
+      {monitorOn && <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr(1.5)} />}
       <AdaptiveDpr pixelated />
       <color attach="background" args={['#3a3470']} />
       <fog attach="fog" args={['#8a76ad', 380, 1400]} />
@@ -242,7 +246,7 @@ export default function ExteriorScene({ hovered, selected, selectedUnit, onHover
         </group>
         <City plazaPalms={plazaPalms} />
       </Suspense>
-      <Rig selected={selected} fly={fly} opening={opening} litMats={litMats} onOpeningDone={onOpeningDone} />
+      <Rig selected={selected} fly={fly} opening={opening} litMats={litMats} onOpeningDone={handleOpeningDone} />
       <EffectComposer multisampling={0} enableNormalPass={false}>
         <N8AO halfRes aoRadius={3} distanceFalloff={1} intensity={2.2} quality="medium" />
         <Bloom mipmapBlur intensity={0.85} luminanceThreshold={1} luminanceSmoothing={0.25} radius={0.75} />
