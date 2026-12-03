@@ -1,9 +1,10 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { LEVELS, TOWER, TOWER_HEIGHT, towerPolygon, floors } from '../../data/hotel'
 import { edges, wallGeometry, capGeometry, extrudePolygon, offsetPolygon } from './geom'
 import { emissiveInstanceMaterial } from './geom'
+import { createInteriorWindowMaterial, windowVariant, paneGeometry } from './interiorWindow'
 import { usePBR, rng } from '../pbr'
 
 // Tour du Royal Mansour Casablanca reconstituée d'après la photo de référence :
@@ -79,16 +80,6 @@ function loggiaShell() {
 }
 const LOGGIA_GEO = loggiaShell()
 
-// Couleur d'intérieur vue de la rue au crépuscule (majorité de fenêtres chaudes, comme sur la photo).
-function windowColor(r) {
-  const c = new THREE.Color()
-  const v = r()
-  if (v < 0.12) return c.setRGB(0.02, 0.025, 0.04) // éteinte
-  if (v < 0.16) return c.setRGB(1.4, 0.25, 0.18) // rideau rouge éclairé
-  const k = 0.55 + r() * 0.75
-  return c.setRGB(1.0 * k, (0.5 + r() * 0.14) * k, (0.16 + r() * 0.1) * k)
-}
-
 function setInst(mesh, i, x, y, z, rotY, sx = 1, sy = 1, sz = 1, fwd = 0) {
   _o.position.set(x, y, z)
   _o.rotation.set(0, rotY, 0)
@@ -98,43 +89,43 @@ function setInst(mesh, i, x, y, z, rotY, sx = 1, sy = 1, sz = 1, fwd = 0) {
   mesh.setMatrixAt(i, _o.matrix)
 }
 
-function StoneLevel({ level, stone, hidden, cut }) {
+function StoneLevel({ level, stone, hidden, cut, onMaterials }) {
   const { y, h, n } = level
-  const glassRef = useRef(), sillRef = useRef(), logRef = useRef(), logGlassRef = useRef(), railRef = useRef(), awnRef = useRef()
+  const glassRef = useRef(), sillRef = useRef(), logRef = useRef(), logGlassRef = useRef(), railRef = useRef()
   const wall = useMemo(() => perforatedLevel(y, h), [y, h])
   const band = useMemo(() => wallGeometry(offsetPolygon(POLY, 0.08), y, y + 0.14, 3), [y])
   const parapet = useMemo(() => wallGeometry(POLY, y, y + 1.1, 3), [y])
-  const glassMat = useMemo(() => emissiveInstanceMaterial({ color: '#0b0e14', metalness: 0.9, roughness: 0.12, envMapIntensity: 1.2 }), [])
-  // stores rouges déployés sur quelques fenêtres (photos de jour)
-  const awnings = useMemo(() => { const r = rng(n * 131 + 7); return WINDOWS.filter(() => r() < 0.09) }, [n])
+  // vitres à pièce intérieure ; un matériau par niveau pour pouvoir allumer les étages un à un
+  const winMat = useMemo(() => createInteriorWindowMaterial({ pane: [WIN.w, WIN.h] }), [])
+  const logMat = useMemo(() => createInteriorWindowMaterial({ pane: [LOG.w, LOG.h], depth: 3.5 }), [])
+  const winGeo = useMemo(() => paneGeometry(WIN.w, WIN.h, WINDOWS.length), [])
+  const logGeo = useMemo(() => paneGeometry(LOG.w, LOG.h, LOGGIAS.length), [])
+  useEffect(() => { onMaterials?.(n, [winMat, logMat]) }, [n, winMat, logMat, onMaterials])
 
   useLayoutEffect(() => {
     if (!glassRef.current) return
     const r = rng(n * 7919 + 13)
     WINDOWS.forEach((s, i) => {
       setInst(glassRef.current, i, s.x, y + s.sill + s.h / 2, s.z, s.rotY, 1, 1, 1, -T + 0.1)
-      glassRef.current.setColorAt(i, windowColor(r))
+      const v = windowVariant(r)
+      glassRef.current.setColorAt(i, v.tint)
+      winGeo.attributes.aRoom.setXY(i, v.curtain, v.lamp ? 1 : 0)
       setInst(sillRef.current, i, s.x, y + s.sill - 0.05, s.z, s.rotY, s.w + 0.3, 0.1, 0.22, 0.06)
     })
     LOGGIAS.forEach((s, i) => {
       setInst(logRef.current, i, s.x, y + s.sill, s.z, s.rotY)
       setInst(logGlassRef.current, i, s.x, y + s.sill + s.h / 2, s.z, s.rotY, 1, 1, 1, -s.depth)
-      logGlassRef.current.setColorAt(i, windowColor(r))
+      const v = windowVariant(r)
+      logGlassRef.current.setColorAt(i, v.tint)
+      logGeo.attributes.aRoom.setXY(i, v.curtain, v.lamp ? 1 : 0)
       setInst(railRef.current, i, s.x, y + s.sill + 1.0, s.z, s.rotY, s.w, 0.05, 0.05, -T / 2)
     })
-    awnings.forEach((s, i) => {
-      _o.position.set(s.x, y + s.sill + s.h + 0.05, s.z)
-      _o.rotation.set(0, s.rotY, 0)
-      _o.translateZ(0.38)
-      _o.rotateX(0.62)
-      _o.scale.set(s.w + 0.2, 0.03, 0.95)
-      _o.updateMatrix()
-      awnRef.current.setMatrixAt(i, _o.matrix)
-    })
-    for (const ref of [glassRef, sillRef, logRef, logGlassRef, railRef, awnRef]) if (ref.current) ref.current.instanceMatrix.needsUpdate = true
+    for (const ref of [glassRef, sillRef, logRef, logGlassRef, railRef]) if (ref.current) ref.current.instanceMatrix.needsUpdate = true
+    winGeo.attributes.aRoom.needsUpdate = true
+    logGeo.attributes.aRoom.needsUpdate = true
     glassRef.current.instanceColor.needsUpdate = true
     logGlassRef.current.instanceColor.needsUpdate = true
-  }, [n, y, hidden, cut, awnings])
+  }, [n, y, hidden, cut, winGeo, logGeo])
 
   if (hidden) return null
   if (cut) {
@@ -152,9 +143,7 @@ function StoneLevel({ level, stone, hidden, cut }) {
       <mesh geometry={band} raycast={() => null}>
         <meshStandardMaterial color="#f6f2ea" roughness={0.6} />
       </mesh>
-      <instancedMesh ref={glassRef} args={[null, null, WINDOWS.length]} material={glassMat} raycast={() => null}>
-        <planeGeometry args={[WIN.w, WIN.h]} />
-      </instancedMesh>
+      <instancedMesh ref={glassRef} args={[winGeo, winMat, WINDOWS.length]} raycast={() => null} />
       <instancedMesh ref={sillRef} args={[null, null, WINDOWS.length]} raycast={() => null} castShadow>
         <boxGeometry />
         <meshStandardMaterial color="#f3eee5" roughness={0.7} />
@@ -162,19 +151,11 @@ function StoneLevel({ level, stone, hidden, cut }) {
       <instancedMesh ref={logRef} args={[null, null, LOGGIAS.length]} geometry={LOGGIA_GEO} raycast={() => null} receiveShadow>
         <meshStandardMaterial color="#d9d2c6" roughness={0.9} />
       </instancedMesh>
-      <instancedMesh ref={logGlassRef} args={[null, null, LOGGIAS.length]} material={glassMat} raycast={() => null}>
-        <planeGeometry args={[LOG.w, LOG.h]} />
-      </instancedMesh>
+      <instancedMesh ref={logGlassRef} args={[logGeo, logMat, LOGGIAS.length]} raycast={() => null} />
       <instancedMesh ref={railRef} args={[null, null, LOGGIAS.length]} raycast={() => null}>
         <boxGeometry />
         <meshStandardMaterial color="#2c2a28" metalness={0.7} roughness={0.4} />
       </instancedMesh>
-      {awnings.length > 0 && (
-        <instancedMesh ref={awnRef} args={[null, null, awnings.length]} raycast={() => null} castShadow>
-          <boxGeometry />
-          <meshStandardMaterial color="#b3262c" roughness={0.85} />
-        </instancedMesh>
-      )}
     </group>
   )
 }
