@@ -179,10 +179,8 @@ namespace RoyalMansour.Api.Data.Migrations
 
                     b.Property<string>("Status")
                         .IsRequired()
-                        .ValueGeneratedOnAdd()
                         .HasMaxLength(15)
-                        .HasColumnType("nvarchar(15)")
-                        .HasDefaultValue("Confirmed");
+                        .HasColumnType("nvarchar(15)");
 
                     b.Property<decimal>("TotalPrice")
                         .HasPrecision(12, 2)
@@ -281,6 +279,8 @@ namespace RoyalMansour.Api.Data.Migrations
                         {
                             t.HasCheckConstraint("CK_RoomCategories_Group", "[GroupCode] IN ('room','suite','signature','exceptional')");
 
+                            t.HasCheckConstraint("CK_RoomCategories_InteriorKit", "[InteriorKit] IN (N'deluxe',N'premier',N'juniorDeluxe',N'juniorPremier',N'signature',N'exceptional')");
+
                             t.HasCheckConstraint("CK_RoomCategories_MaxGuests", "[MaxGuests] >= 1");
 
                             t.HasCheckConstraint("CK_RoomCategories_Price", "[PricePerNight] > 0");
@@ -324,7 +324,10 @@ namespace RoyalMansour.Api.Data.Migrations
                     b.HasIndex("Number")
                         .IsUnique();
 
-                    b.ToTable("Units");
+                    b.ToTable("Units", t =>
+                        {
+                            t.HasCheckConstraint("CK_Units_Theme", "[Theme] IS NULL OR [Theme] IN (N'Musique',N'Littérature',N'Mode',N'Cinéma')");
+                        });
                 });
 
             modelBuilder.Entity("RoyalMansour.Api.Models.UnitFloor", b =>

@@ -1,0 +1,9 @@
+[
+  {
+    "Name": "Site + API",
+    "Projects": [
+      { "Path": "backend\\RoyalMansour.Api\\RoyalMansour.Api.csproj", "Action": "Start", "DebugTarget": "http" },
+      { "Path": "frontend\\frontend.esproj", "Action": "Start" }
+    ]
+  }
+]
