@@ -1,4 +1,4 @@
-import { rooms as mockRooms } from '../data/rooms'
+import { rooms as localRooms } from '../data/rooms'
 
 // Si VITE_API_URL est défini (ex: "/api"), on appelle le backend ASP.NET Core.
 // Sinon, on utilise les données locales pour développer le front seul.
@@ -7,33 +7,71 @@ const useMock = !API_URL
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// Les identifiants de catégorie diffèrent entre hotel.js et la base : on fait le lien par slug.
+const apiIds = new Map()
+
+async function errorMessage(res) {
+  const text = await res.text()
+  try {
+    const problem = JSON.parse(text)
+    if (problem.errors) return Object.values(problem.errors).flat()[0]
+    if (problem.detail) return problem.detail
+    if (problem.title) return problem.title
+  } catch { /* réponse non JSON */ }
+  return text || `Erreur ${res.status}`
+}
+
 async function http(path, options = {}) {
   const res = await fetch(`${API_URL}${path}`, {
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
     ...options,
   })
-  if (!res.ok) {
-    const text = await res.text()
-    throw new Error(text || `Erreur ${res.status}`)
-  }
+  if (!res.ok) throw new Error(await errorMessage(res))
   return res.status === 204 ? null : res.json()
 }
 
+// Données de la base (prix, capacité, équipements) + données visuelles locales (palette, kit 3D).
 export async function getRooms() {
   if (useMock) {
     await wait(150)
-    return mockRooms
+    return localRooms
   }
-  return http('/rooms')
+  const remote = new Map((await http('/rooms')).map((r) => [r.slug, r]))
+  return localRooms
+    .filter((c) => remote.has(c.slug))
+    .map((c) => {
+      const r = remote.get(c.slug)
+      apiIds.set(c.id, r.id)
+      return {
+        ...c,
+        apiId: r.id,
+        name: r.name,
+        tagline: r.tagline,
+        size: r.size,
+        maxGuests: r.maxGuests,
+        bed: r.bed,
+        view: r.view,
+        pricePerNight: r.pricePerNight,
+        amenities: r.amenities,
+        count: r.count,
+      }
+    })
 }
 
-export async function checkAvailability({ roomId, checkIn, checkOut }) {
+async function apiId(roomId) {
+  if (!apiIds.has(roomId)) await getRooms()
+  return apiIds.get(roomId)
+}
+
+export async function checkAvailability({ roomId, unitNumber, checkIn, checkOut }) {
   if (useMock) {
     await wait(300)
     return { available: true, roomId, checkIn, checkOut }
   }
   const q = new URLSearchParams({ checkIn, checkOut })
-  return http(`/rooms/${roomId}/availability?${q}`)
+  if (unitNumber) return http(`/units/${encodeURIComponent(unitNumber)}/availability?${q}`)
+  return http(`/rooms/${await apiId(roomId)}/availability?${q}`)
 }
 
 export async function createReservation(payload) {
@@ -52,7 +90,13 @@ export async function createReservation(payload) {
     } catch { /* stockage indisponible : on ignore */ }
     return reservation
   }
-  return http('/reservations', { method: 'POST', body: JSON.stringify(payload) })
+  // Le prix total est recalculé par le serveur : on ne l'envoie pas.
+  // eslint-disable-next-line no-unused-vars
+  const { totalPrice, ...body } = payload
+  return http('/reservations', {
+    method: 'POST',
+    body: JSON.stringify({ ...body, roomId: await apiId(payload.roomId) }),
+  })
 }
 
 export function nightsBetween(checkIn, checkOut) {

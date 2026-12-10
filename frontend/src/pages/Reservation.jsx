@@ -81,8 +81,8 @@ export default function Reservation() {
     if (step === 1) {
       setLoading(true)
       try {
-        const res = await checkAvailability({ roomId: form.roomId, checkIn: form.checkIn, checkOut: form.checkOut })
-        if (!res.available) return setError('Suite indisponible à ces dates.')
+        const res = await checkAvailability({ roomId: form.roomId, unitNumber: form.unitNumber, checkIn: form.checkIn, checkOut: form.checkOut })
+        if (!res.available) return setError(form.unitNumber ? `La chambre n° ${form.unitNumber} est déjà réservée à ces dates.` : 'Suite indisponible à ces dates.')
       } catch (e) {
         return setError(e.message)
       } finally {
