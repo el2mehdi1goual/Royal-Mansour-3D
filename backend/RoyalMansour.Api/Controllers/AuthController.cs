@@ -1,6 +1,3 @@
-using System.Security.Claims;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -9,15 +6,16 @@ using RoyalMansour.Api.Auth;
 using RoyalMansour.Api.Data;
 using RoyalMansour.Api.Dtos;
 using RoyalMansour.Api.Models;
+using RoyalMansour.Api.Services;
 
 namespace RoyalMansour.Api.Controllers;
 
 [ApiController]
 [Route("api/auth")]
-public class AuthController(HotelDbContext db, IPasswordHasher<User> hasher) : ControllerBase
+public class AuthController(HotelDbContext db, IPasswordHasher<User> hasher, TokenService tokens) : ControllerBase
 {
     [HttpPost("login")]
-    public async Task<ActionResult<UserDto>> Login(LoginRequest request)
+    public async Task<ActionResult<LoginResponse>> Login(LoginRequest request)
     {
         var email = request.Email.Trim().ToLowerInvariant();
         var user = await db.Users.FirstOrDefaultAsync(u => u.Email == email);
@@ -31,24 +29,8 @@ public class AuthController(HotelDbContext db, IPasswordHasher<User> hasher) : C
             await db.SaveChangesAsync();
         }
 
-        var identity = new ClaimsIdentity(
-        [
-            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-            new Claim(ClaimTypes.Name, user.FullName),
-            new Claim(ClaimTypes.Email, user.Email),
-            new Claim(ClaimTypes.Role, user.Role.ToString()),
-        ], CookieAuthenticationDefaults.AuthenticationScheme);
-
-        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
-        return user.ToDto();
-    }
-
-    [HttpPost("logout")]
-    [Authorize]
-    public async Task<IActionResult> Logout()
-    {
-        await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        return NoContent();
+        var (token, expiresAt) = tokens.Create(user);
+        return new LoginResponse(token, expiresAt, user.ToDto());
     }
 
     [HttpGet("me")]

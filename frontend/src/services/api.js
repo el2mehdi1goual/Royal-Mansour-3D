@@ -21,14 +21,44 @@ async function errorMessage(res) {
   return text || `Erreur ${res.status}`
 }
 
+// Jeton JWT du personnel (admin / réception), gardé le temps de l'onglet.
+const TOKEN_KEY = 'rm_token'
+const readSession = () => {
+  try { return JSON.parse(sessionStorage.getItem(TOKEN_KEY)) } catch { return null }
+}
+
+export function getSession() {
+  const s = readSession()
+  if (!s || new Date(s.expiresAt) <= new Date()) {
+    sessionStorage.removeItem(TOKEN_KEY)
+    return null
+  }
+  return s
+}
+
 async function http(path, options = {}) {
+  const token = getSession()?.token
   const res = await fetch(`${API_URL}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
   })
+  if (res.status === 401 && token) sessionStorage.removeItem(TOKEN_KEY)
   if (!res.ok) throw new Error(await errorMessage(res))
   return res.status === 204 ? null : res.json()
+}
+
+export async function login(email, password) {
+  const session = await http('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })
+  sessionStorage.setItem(TOKEN_KEY, JSON.stringify(session))
+  return session.user
+}
+
+export function logout() {
+  sessionStorage.removeItem(TOKEN_KEY)
 }
 
 // Données de la base (prix, capacité, équipements) + données visuelles locales (palette, kit 3D).
